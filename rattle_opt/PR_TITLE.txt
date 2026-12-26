@@ -1,0 +1,1 @@
+Speed up x86 L2Sqr SIMD kernels with 4-way accumulators, FMA, and register reductions
