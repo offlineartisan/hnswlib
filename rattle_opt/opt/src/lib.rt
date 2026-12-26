@@ -1,0 +1,114 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Roofline-optimized 4-way unrolled AVX2+FMA (`f32x8`) squared L2 distance
+//! kernel for hnswlib (`hnswlib/space_l2.h`), reusing `@rattle_dsp_proofs//dsp_core`
+//! primitives: `load_f32x8`, `fir_mac_fma_f32x8`, `fir_mac_fma32`, `sub32`, `add32`.
+//!
+//! Algebraic equivalence over Q (reusing `dsp_core::dot_4way_eq_seq_q`) and
+//! Regime C forward-error bounds (`Near`/`Estimate`) are proved in
+//! `opt/proofs/L2Contract.antt`.
+
+use core::simd::prelude::*;
+use dsp_core::{add32, fir_mac_fma32, fir_mac_fma_f32x8, load_f32x8, sub32};
+
+ghost { from RattleIeee.Float use canonicalize };
+
+/// One 8-lane binary32 FMA squared-difference step: `fma(va - vb, va - vb, acc)`.
+#[inline(always)]
+fn l2_acc_f32x8(acc: f32x8, va: f32x8, vb: f32x8) -> f32x8
+    ensures {
+        (l : ℕ) → l < 8 →
+            specs.clane_f32 result l
+            ≡ specs.l2_step_fma32
+                (specs.lane_f32 acc l) (specs.lane_f32 va l) (specs.lane_f32 vb l)
+    }
+{
+    let diff = va - vb;
+    fir_mac_fma_f32x8(acc, diff, diff)
+}
+
+/// Balanced 8-lane horizontal sum of `f32x8`.
+#[inline(always)]
+fn hsum_f32x8(v: f32x8) -> f32
+    ensures {
+        canonicalize result
+        ≡ specs.hsum8_f32
+            (specs.lane_f32 v 0) (specs.lane_f32 v 1)
+            (specs.lane_f32 v 2) (specs.lane_f32 v 3)
+            (specs.lane_f32 v 4) (specs.lane_f32 v 5)
+            (specs.lane_f32 v 6) (specs.lane_f32 v 7)
+    }
+{
+    let a = v.to_array();
+    let p01 = add32(a[0], a[1]);
+    let p23 = add32(a[2], a[3]);
+    let p45 = add32(a[4], a[5]);
+    let p67 = add32(a[6], a[7]);
+    add32(add32(p01, p23), add32(p45, p67))
+}
+
+/// 4-way unrolled AVX2+FMA (`f32x8`, 32 floats/iter) squared L2 distance
+/// with 8-float SIMD epilogue and scalar FMA tail.
+#[inline(never)]
+pub fn hnswlib_l2sqr_opt(a: &[f32], b: &[f32], n: usize) -> f32
+    requires {
+        (n ≤ 65536)
+        × (n ≤ length a.now)
+        × (n ≤ length b.now)
+    }
+    ensures { canonicalize result ≡ specs.hnswlib_l2sqr_simd32_fma32 a.now b.now n }
+{
+    let blocks32 = n / 32;
+    let mut acc0 = f32x8::splat(0.0);
+    let mut acc1 = f32x8::splat(0.0);
+    let mut acc2 = f32x8::splat(0.0);
+    let mut acc3 = f32x8::splat(0.0);
+    let mut blk: usize = 0;
+    while blk < blocks32 {
+        let off = blk * 32;
+        acc0 = l2_acc_f32x8(acc0, load_f32x8(a, off), load_f32x8(b, off));
+        acc1 = l2_acc_f32x8(acc1, load_f32x8(a, off + 8), load_f32x8(b, off + 8));
+        acc2 = l2_acc_f32x8(acc2, load_f32x8(a, off + 16), load_f32x8(b, off + 16));
+        acc3 = l2_acc_f32x8(acc3, load_f32x8(a, off + 24), load_f32x8(b, off + 24));
+        blk += 1;
+    }
+    let s01 = acc0 + acc1;
+    let s23 = acc2 + acc3;
+    let mut s_vec = s01 + s23;
+
+    let start32 = blocks32 * 32;
+    let rem8 = (n - start32) / 8;
+    let mut c: usize = 0;
+    while c < rem8 {
+        let off = start32 + c * 8;
+        s_vec = l2_acc_f32x8(s_vec, load_f32x8(a, off), load_f32x8(b, off));
+        c += 1;
+    }
+
+    let mut sum = hsum_f32x8(s_vec);
+    let start8 = start32 + rem8 * 8;
+    let rem = n - start8;
+    let mut r: usize = 0;
+    while r < rem {
+        let d = sub32(a[start8 + r], b[start8 + r]);
+        sum = fir_mac_fma32(sum, d, d);
+        r += 1;
+    }
+    sum
+}
+
+#[test]
+fn test_hnswlib_l2sqr_opt_smoke() {
+    let a = [2.0_f32; 47];
+    let b = [1.0_f32; 47];
+    assert_eq!(hnswlib_l2sqr_opt(&a, &b, 0), 0.0);
+    assert_eq!(hnswlib_l2sqr_opt(&a, &b, 1), 1.0);
+    assert_eq!(hnswlib_l2sqr_opt(&a, &b, 7), 7.0);
+    assert_eq!(hnswlib_l2sqr_opt(&a, &b, 8), 8.0);
+    assert_eq!(hnswlib_l2sqr_opt(&a, &b, 16), 16.0);
+    assert_eq!(hnswlib_l2sqr_opt(&a, &b, 32), 32.0);
+    assert_eq!(hnswlib_l2sqr_opt(&a, &b, 41), 41.0);
+    assert_eq!(hnswlib_l2sqr_opt(&a, &b, 47), 47.0);
+    assert_eq!(hnswlib_l2sqr_opt(&a, &a, 47), 0.0);
+}

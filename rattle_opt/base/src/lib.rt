@@ -1,0 +1,41 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Verified scalar baseline kernel for hnswlib (`hnswlib/space_l2.h::L2Sqr`).
+//!
+//! Reuses `@rattle_dsp_proofs//dsp_core` (`sub32`, `fir_mac32`, which composes
+//! `add32` and `mul32`) to model the exact sequential binary32 operation order
+//! of upstream `L2Sqr`.
+
+use dsp_core::{fir_mac32, sub32};
+
+ghost { from RattleIeee.Float use canonicalize };
+
+/// Sequential binary32 squared L2 distance matching `hnswlib::L2Sqr`.
+pub fn hnswlib_l2sqr_base(a: &[f32], b: &[f32], n: usize) -> f32
+    requires {
+        (n ≤ 65536)
+        × (n ≤ length a.now)
+        × (n ≤ length b.now)
+    }
+    ensures { canonicalize result ≡ specs.l2sqr_seq32 a.now b.now n }
+{
+    let mut sum: f32 = 0.0;
+    let mut i: usize = 0;
+    while i < n {
+        let d = sub32(a[i], b[i]);
+        sum = fir_mac32(sum, d, d);
+        i += 1;
+    }
+    sum
+}
+
+#[test]
+fn test_hnswlib_l2sqr_base_smoke() {
+    let a = [1.0_f32, 2.0, 3.0, 4.0, 5.0];
+    let b = [1.0_f32, 0.0, 6.0, 4.0, 1.0];
+    assert_eq!(hnswlib_l2sqr_base(&a, &b, 0), 0.0);
+    // (0)^2 + (2)^2 + (-3)^2 + (0)^2 + (4)^2 = 0 + 4 + 9 + 0 + 16 = 29
+    assert_eq!(hnswlib_l2sqr_base(&a, &b, 5), 29.0);
+    assert_eq!(hnswlib_l2sqr_base(&a, &a, 5), 0.0);
+}

@@ -1,0 +1,117 @@
+-- Specifications for hnswlib optimized 4-way AVX2+FMA L2Sqr kernel (`hnswlib_opt`).
+-- Reuses `@rattle_dsp_proofs//dsp_core` (`fir_mac_fma32`, `dot_seq_q`, `dot_lane4_q`).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+pub from Rattle.dsp_core.specs.Dot use dot_lane4_q, dot_seq_q, fir_mac_fma32
+pub from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32, zero32
+from RattleIeee.Arithmetic use add, sub
+from RattleIeee.Float use Float, binary32
+from reals.Rational.Rat use ℚ, 𝟘, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌
+from std.List use List
+
+-- Single fused FMA L2 step: fma(a - b, a - b, acc), binary32.
+abbrev pub l2_step_fma32 : Float → Float → Float → Float
+l2_step_fma32 acc x y =
+    let d = sub binary32 x y in
+    fir_mac_fma32 acc d d
+
+-- Balanced 8-lane horizontal tree reduction in binary32.
+abbrev pub hsum8_f32 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float
+hsum8_f32 x0 x1 x2 x3 x4 x5 x6 x7 =
+    add binary32
+        (add binary32 (add binary32 x0 x1) (add binary32 x2 x3))
+        (add binary32 (add binary32 x4 x5) (add binary32 x6 x7))
+
+-- Per-accumulator, per-lane FMA state after `blk` 32-element blocks
+-- (accumulator index `acc_idx` in 0..3, SIMD lane `l` in 0..7).
+abbrev pub l2_lane32_fma32 : List Float → List Float → ℕ → ℕ → ℕ → Float
+l2_lane32_fma32 _ _ _ _ zero = zero32
+l2_lane32_fma32 a b acc_idx l (suc blk) =
+    l2_step_fma32
+        (l2_lane32_fma32 a b acc_idx l blk)
+        (lane_f32 a (blk * 32 + acc_idx * 8 + l))
+        (lane_f32 b (blk * 32 + acc_idx * 8 + l))
+
+-- Tree-merged 8-lane accumulator after `blocks32` blocks of 32 elements.
+abbrev pub l2_merged_lane_fma32 : List Float → List Float → ℕ → ℕ → Float
+l2_merged_lane_fma32 a b l blocks32 =
+    add binary32
+        (add binary32
+            (l2_lane32_fma32 a b 0 l blocks32)
+            (l2_lane32_fma32 a b 1 l blocks32))
+        (add binary32
+            (l2_lane32_fma32 a b 2 l blocks32)
+            (l2_lane32_fma32 a b 3 l blocks32))
+
+-- Remaining 8-element SIMD epilogue chunks (`c` chunks starting at `start32`).
+abbrev pub l2_rem8_lane_fma32 : List Float → List Float → Float → ℕ → ℕ → ℕ → Float
+l2_rem8_lane_fma32 _ _ init _ _ zero = init
+l2_rem8_lane_fma32 a b init start32 l (suc c) =
+    l2_step_fma32
+        (l2_rem8_lane_fma32 a b init start32 l c)
+        (lane_f32 a (start32 + c * 8 + l))
+        (lane_f32 b (start32 + c * 8 + l))
+
+-- Scalar FMA tail of length `rem` starting at `start8`.
+abbrev pub l2_tail_fma32 : List Float → List Float → Float → ℕ → ℕ → Float
+l2_tail_fma32 _ _ acc _ zero = acc
+l2_tail_fma32 a b acc start8 (suc r) =
+    l2_step_fma32
+        (l2_tail_fma32 a b acc start8 r)
+        (lane_f32 a (start8 + r))
+        (lane_f32 b (start8 + r))
+
+-- Complete 4-way AVX2+FMA L2 squared distance specification for arbitrary `n`.
+abbrev pub hnswlib_l2sqr_simd32_fma32 : List Float → List Float → ℕ → Float
+hnswlib_l2sqr_simd32_fma32 a b n =
+    let blocks32 = n / 32 in
+    let start32 = blocks32 * 32 in
+    let rem8 = (n - start32) / 8 in
+    let start8 = start32 + rem8 * 8 in
+    let rem = n - start8 in
+    let lane : ℕ → Float = λ l. l2_rem8_lane_fma32 a b (l2_merged_lane_fma32 a b l blocks32) start32 l rem8 in
+    l2_tail_fma32 a b
+        (hsum8_f32 (lane 0) (lane 1) (lane 2) (lane 3) (lane 4) (lane 5) (lane 6) (lane 7))
+        start8
+        rem
+
+-- Exact rational difference sequence and tail helpers for Regime C equivalence over ℚ.
+abbrev pub l2_diff_q : (ℕ → ℚ) → (ℕ → ℚ) → ℕ → ℚ
+l2_diff_q a b k = a k -ℚ b k
+
+abbrev pub l2_seq_q : (ℕ → ℚ) → (ℕ → ℚ) → ℕ → ℚ
+l2_seq_q a b n = dot_seq_q (l2_diff_q a b) (l2_diff_q a b) n
+
+-- Sum of 8 contiguous squared differences starting at `chunk * 8`.
+abbrev pub l2_chunk8_q : (ℕ → ℚ) → (ℕ → ℚ) → ℕ → ℚ
+l2_chunk8_q a b chunk =
+    let d = l2_diff_q a b in
+    let base = chunk * 8 in
+    (((d (base + 0) *ℚ d (base + 0) +ℚ d (base + 1) *ℚ d (base + 1))
+      +ℚ (d (base + 2) *ℚ d (base + 2) +ℚ d (base + 3) *ℚ d (base + 3)))
+     +ℚ ((d (base + 4) *ℚ d (base + 4) +ℚ d (base + 5) *ℚ d (base + 5))
+         +ℚ (d (base + 6) *ℚ d (base + 6) +ℚ d (base + 7) *ℚ d (base + 7))))
+
+-- Per-accumulator, per-lane rational sum over `blk` blocks of 32 elements.
+abbrev pub l2_lane32_q : (ℕ → ℚ) → (ℕ → ℚ) → ℕ → ℕ → ℕ → ℚ
+l2_lane32_q _ _ _ _ zero = 𝟘
+l2_lane32_q a b acc_idx l (suc blk) =
+    let d = l2_diff_q a b in
+    let idx = blk * 32 + acc_idx * 8 + l in
+    l2_lane32_q a b acc_idx l blk +ℚ d idx *ℚ d idx
+
+-- Remaining 8-element SIMD epilogue rational sum per lane.
+abbrev pub l2_rem8_lane_q : (ℕ → ℚ) → (ℕ → ℚ) → ℚ → ℕ → ℕ → ℕ → ℚ
+l2_rem8_lane_q _ _ init _ _ zero = init
+l2_rem8_lane_q a b init start32 l (suc c) =
+    let d = l2_diff_q a b in
+    let idx = start32 + c * 8 + l in
+    l2_rem8_lane_q a b init start32 l c +ℚ d idx *ℚ d idx
+
+-- Scalar rational tail accumulation.
+abbrev pub l2_tail_q : (ℕ → ℚ) → (ℕ → ℚ) → ℚ → ℕ → ℕ → ℚ
+l2_tail_q _ _ acc _ zero = acc
+l2_tail_q a b acc start8 (suc r) =
+    let d = l2_diff_q a b in
+    l2_tail_q a b acc start8 r +ℚ d (start8 + r) *ℚ d (start8 + r)

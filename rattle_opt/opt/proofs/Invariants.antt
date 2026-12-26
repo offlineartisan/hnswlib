@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌-◌, ◌≤◌
+from Rattle.hnswlib_opt.crate.given use hnswlib_l2sqr_opt-given
+from Rattle.hnswlib_opt.specs use
+    clane_f32, hsum8_f32, l2_lane32_fma32, l2_merged_lane_fma32, l2_rem8_lane_fma32, l2_tail_fma32
+from RattleIeee.Float use canonicalize
+from std.Path use ◌≡◌
+
+abbrev pub hnswlib_l2sqr_opt {𝓁} : hnswlib_l2sqr_opt-given {𝓁, _}
+hnswlib_l2sqr_opt = record {
+  loop-blk = λ now.
+    (now.blk ≤ now.blocks32)
+    × ((l : ℕ) → l < 8 → clane_f32 now.acc0 l ≡ l2_lane32_fma32 now.a.now now.b.now 0 l now.blk)
+    × ((l : ℕ) → l < 8 → clane_f32 now.acc1 l ≡ l2_lane32_fma32 now.a.now now.b.now 1 l now.blk)
+    × ((l : ℕ) → l < 8 → clane_f32 now.acc2 l ≡ l2_lane32_fma32 now.a.now now.b.now 2 l now.blk)
+    × ((l : ℕ) → l < 8 → clane_f32 now.acc3 l ≡ l2_lane32_fma32 now.a.now now.b.now 3 l now.blk);
+  loop-blk-measure = λ now. now.blocks32 - now.blk;
+
+  loop-c = λ now.
+    (now.c ≤ now.rem8)
+    × ((l : ℕ) → l < 8 →
+        clane_f32 now.s_vec l
+        ≡ l2_rem8_lane_fma32 now.a.now now.b.now
+            (l2_merged_lane_fma32 now.a.now now.b.now l now.blocks32)
+            now.start32 l now.c);
+  loop-c-measure = λ now. now.rem8 - now.c;
+
+  loop-r = λ now.
+    (now.r ≤ now.rem)
+    × (canonicalize now.sum
+       ≡ l2_tail_fma32 now.a.now now.b.now
+           (hsum8_f32
+             (l2_rem8_lane_fma32 now.a.now now.b.now (l2_merged_lane_fma32 now.a.now now.b.now 0 now.blocks32) now.start32 0 now.rem8)
+             (l2_rem8_lane_fma32 now.a.now now.b.now (l2_merged_lane_fma32 now.a.now now.b.now 1 now.blocks32) now.start32 1 now.rem8)
+             (l2_rem8_lane_fma32 now.a.now now.b.now (l2_merged_lane_fma32 now.a.now now.b.now 2 now.blocks32) now.start32 2 now.rem8)
+             (l2_rem8_lane_fma32 now.a.now now.b.now (l2_merged_lane_fma32 now.a.now now.b.now 3 now.blocks32) now.start32 3 now.rem8)
+             (l2_rem8_lane_fma32 now.a.now now.b.now (l2_merged_lane_fma32 now.a.now now.b.now 4 now.blocks32) now.start32 4 now.rem8)
+             (l2_rem8_lane_fma32 now.a.now now.b.now (l2_merged_lane_fma32 now.a.now now.b.now 5 now.blocks32) now.start32 5 now.rem8)
+             (l2_rem8_lane_fma32 now.a.now now.b.now (l2_merged_lane_fma32 now.a.now now.b.now 6 now.blocks32) now.start32 6 now.rem8)
+             (l2_rem8_lane_fma32 now.a.now now.b.now (l2_merged_lane_fma32 now.a.now now.b.now 7 now.blocks32) now.start32 7 now.rem8))
+           now.start8 now.r);
+  loop-r-measure = λ now. now.rem - now.r;
+}

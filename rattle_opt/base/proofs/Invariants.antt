@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.hnswlib_base.crate.given use hnswlib_l2sqr_base-given
+from Rattle.hnswlib_base.specs use l2sqr_seq32
+from RattleIeee.Float use canonicalize
+from std.Path use ◌≡◌
+
+abbrev pub hnswlib_l2sqr_base {𝓁} : hnswlib_l2sqr_base-given {𝓁, _}
+hnswlib_l2sqr_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (canonicalize now.sum ≡ l2sqr_seq32 now.a.now now.b.now now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}

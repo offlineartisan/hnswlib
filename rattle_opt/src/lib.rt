@@ -1,0 +1,27 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for verified hnswlib scalar (`hnswlib_base`) and
+//! 4-way unrolled AVX2+FMA (`hnswlib_opt`) squared L2 distance kernels.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hnswlib_rattle_l2sqr_base(a: &[f32], b: &[f32], n: usize) -> f32
+    requires {
+        (n ≤ 65536)
+        × (n ≤ length a.now)
+        × (n ≤ length b.now)
+    }
+{
+    hnswlib_base::hnswlib_l2sqr_base(a, b, n)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hnswlib_rattle_l2sqr_opt(a: &[f32], b: &[f32], n: usize) -> f32
+    requires {
+        (n ≤ 65536)
+        × (n ≤ length a.now)
+        × (n ≤ length b.now)
+    }
+{
+    hnswlib_opt::hnswlib_l2sqr_opt(a, b, n)
+}

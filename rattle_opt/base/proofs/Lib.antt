@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from Rattle.hnswlib_base.specs use l2_step_nofma32, l2sqr_seq32, lane_f32
+from RattleIeee.Float use Float
+from native.List use elements, get_elem?-eq-get_or, lengths
+from std.List use List
+from std.Path use ap, ◌≡◌
+
+pub l2sqr_seq32_step :
+    (a b : List Float) (k : ℕ)
+    → l2sqr_seq32 a b (k + 1)
+      ≡ l2_step_nofma32 (l2sqr_seq32 a b k) (lane_f32 a k) (lane_f32 b k)
+l2sqr_seq32_step a b k =
+    let h : k + 1 ≡ suc k = omega in
+    ap (l2sqr_seq32 a b) h
+
+pub ruleset default_tactic =
+    ( with_elements, auto, canon, elements, lengths, get_elem?-eq-get_or, l2sqr_seq32_step )

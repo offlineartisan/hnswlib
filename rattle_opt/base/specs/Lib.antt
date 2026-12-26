@@ -1,0 +1,21 @@
+-- Exact IEEE-754 binary32 scalar specification for hnswlib baseline L2Sqr (`hnswlib_base`).
+-- Reuses `dsp_core` primitives (`fir_mac32`, `zero32`, `lane_f32`, `clane_f32`).
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.dsp_core.specs.Dot use fir_mac32
+pub from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32, zero32
+from RattleIeee.Arithmetic use sub
+from RattleIeee.Float use Float, binary32
+from std.List use List
+
+-- Single unfused L2 squared step: acc + (a - b) * (a - b), binary32.
+abbrev pub l2_step_nofma32 : Float → Float → Float → Float
+l2_step_nofma32 acc x y =
+    let d = sub binary32 x y in
+    fir_mac32 acc d d
+
+-- Sequential left-to-right binary32 squared L2 distance of `a[0..k]` and `b[0..k]`.
+abbrev pub l2sqr_seq32 : List Float → List Float → ℕ → Float
+l2sqr_seq32 _ _ zero = zero32
+l2sqr_seq32 a b (suc k) =
+    l2_step_nofma32 (l2sqr_seq32 a b k) (lane_f32 a k) (lane_f32 b k)

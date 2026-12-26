@@ -1,0 +1,84 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod L2Contract
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, fma-canon-a, fma-canon-b, fma-canon-c
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use simd_add_cc, simd_f32_op
+from Rattle.hnswlib_opt.crate.needs use
+    hnswlib_l2sqr_opt-loop-c-init-goal, l2_acc_f32x8-returns-goal
+from Rattle.hnswlib_opt.specs use
+    clane_f32, l2_lane32_fma32, l2_merged_lane_fma32, l2_rem8_lane_fma32, l2_step_fma32,
+    l2_tail_fma32, lane_f32
+from RattleIeee.Arithmetic use sub
+from RattleIeee.Float use Float, binary32
+from native.List use elements, get_elem?-eq-get_or, lengths
+from std.List use List
+from std.Path use ap, ◌≡◌
+
+pub l2_lane32_fma32_step :
+    (a b : List Float) (acc_idx l blk : ℕ)
+    → l2_lane32_fma32 a b acc_idx l (blk + 1)
+      ≡ l2_step_fma32
+          (l2_lane32_fma32 a b acc_idx l blk)
+          (lane_f32 a (blk * 32 + acc_idx * 8 + l))
+          (lane_f32 b (blk * 32 + acc_idx * 8 + l))
+l2_lane32_fma32_step a b acc_idx l blk =
+    let h : blk + 1 ≡ suc blk = omega in
+    ap (l2_lane32_fma32 a b acc_idx l) h
+
+pub l2_rem8_lane_fma32_step :
+    (a b : List Float) (init : Float) (start32 l c : ℕ)
+    → l2_rem8_lane_fma32 a b init start32 l (c + 1)
+      ≡ l2_step_fma32
+          (l2_rem8_lane_fma32 a b init start32 l c)
+          (lane_f32 a (start32 + c * 8 + l))
+          (lane_f32 b (start32 + c * 8 + l))
+l2_rem8_lane_fma32_step a b init start32 l c =
+    let h : c + 1 ≡ suc c = omega in
+    ap (l2_rem8_lane_fma32 a b init start32 l) h
+
+pub l2_tail_fma32_step :
+    (a b : List Float) (acc : Float) (start8 r : ℕ)
+    → l2_tail_fma32 a b acc start8 (r + 1)
+      ≡ l2_step_fma32
+          (l2_tail_fma32 a b acc start8 r)
+          (lane_f32 a (start8 + r))
+          (lane_f32 b (start8 + r))
+l2_tail_fma32_step a b acc start8 r =
+    let h : r + 1 ≡ suc r = omega in
+    ap (l2_tail_fma32 a b acc start8) h
+
+pub l2_acc_f32x8-returns {𝓁} : l2_acc_f32x8-returns-goal {𝓁}
+l2_acc_f32x8-returns known l lt =
+    let hd = simd_f32_op (sub binary32) known.args.va known.args.vb known.sub-diff.result l
+               known.sub-diff.ensures.value omega omega in
+    let hf = known.fir_mac_fma_f32x8.ensures.value l lt in
+    let hc1 = fma-canon-a binary32 (lane_f32 known.sub-diff.result l) (lane_f32 known.sub-diff.result l) (lane_f32 known.args.acc l) in
+    let hc2 = fma-canon-b binary32 (clane_f32 known.sub-diff.result l) (lane_f32 known.sub-diff.result l) (lane_f32 known.args.acc l) in
+    grind_qf only (hd, hf, hc1, hc2)
+
+pub hnswlib_l2sqr_opt-loop-c-init {𝓁} : hnswlib_l2sqr_opt-loop-c-init-goal {𝓁}
+hnswlib_l2sqr_opt-loop-c-init known =
+    ( omega
+    , λ l lt.
+        let h01 = simd_add_cc known.loop-blk.acc0 known.loop-blk.acc1 known.add-s01.result l
+                    known.add-s01.ensures.value omega omega in
+        let h23 = simd_add_cc known.loop-blk.acc2 known.loop-blk.acc3 known.add-s23.result l
+                    known.add-s23.ensures.value omega omega in
+        let hs = simd_add_cc known.add-s01.result known.add-s23.result known.add-s_vec.result l
+                    known.add-s_vec.ensures.value omega omega in
+        let b_eq : known.loop-blk.blk ≡ known.blocks32.result = omega in
+        grind (h01, h23, hs, b_eq,
+               known.loop-blk.invariant.1 l lt,
+               known.loop-blk.invariant.2 l lt,
+               known.loop-blk.invariant.3 l lt,
+               known.loop-blk.invariant.4 l lt)
+    )
+
+pub ruleset default_tactic =
+    ( with_elements, auto, canon, lanes, elements, lengths, get_elem?-eq-get_or
+    , l2_lane32_fma32_step, l2_rem8_lane_fma32_step, l2_tail_fma32_step )
